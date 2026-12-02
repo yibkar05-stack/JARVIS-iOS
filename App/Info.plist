@@ -17,5 +17,7 @@
     <key>UIDeviceFamily</key><array><integer>1</integer></array>
     <key>UILaunchScreen</key><dict/>
     <key>NSLocalNetworkUsageDescription</key><string>JARVIS se conecta al gateway del laboratorio en tu red local para recibir y confirmar comandos.</string>
+    <key>NSMicrophoneUsageDescription</key><string>JARVIS usa el micrófono para dictar consultas cuando activas la voz.</string>
+    <key>NSSpeechRecognitionUsageDescription</key><string>JARVIS convierte tu voz a texto en el iPhone para preparar consultas.</string>
 </dict>
 </plist>

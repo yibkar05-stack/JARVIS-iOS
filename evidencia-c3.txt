@@ -1,0 +1,49 @@
+﻿python3 -B jdb1/test_voicequery.py
+OK  01 device POST VOICE_QUERY -> 201 QUEUED
+OK  02 re-POST identico -> 200 QUEUED (idempotente)
+OK  03 mismo id, distinto payload -> 409
+OK  04 device POST GET_STATUS -> 422
+OK  05 agente POST VOICE_QUERY -> 422
+OK  06 payload invalido (transcript vacio) -> 422
+OK  06 payload invalido (transcript >1000) -> 422
+OK  06 payload invalido (locale distinto) -> 422
+OK  06 payload invalido (clave extra) -> 422
+OK  07 token de dispositivo incorrecto -> 401
+OK  08 GET /task con solo VOICE_QUERY -> 204
+OK  09a agente POST GET_STATUS -> 201
+OK  09b GET /task entrega el GET_STATUS (no el VOICE_QUERY)
+OK  09c regresion /task: bytes y firma identicos al gateway base
+OK  10a device GET su VOICE_QUERY -> 200 QUEUED
+OK  10b agente GET VOICE_QUERY ajeno -> 404
+OK  10c device GET comando de agente -> 404
+OK  11a brain/ack por no-cerebro (beta) -> 404
+OK  11b brain/result sin ACK previo -> 409
+OK  11c brain/ack por maus -> 200 ACKED
+OK  11d brain/ack repetido -> 200 ACKED (idempotente)
+OK  11e /result de dispositivo no finaliza VOICE_QUERY
+OK  12a brain/result -> 200 DONE
+OK  12b brain/result identico repetido -> 200 DONE
+OK  12c device GET -> DONE con speech_text
+OK  12c firma rechaza speech_text modificado
+OK  12c firma rechaza estado modificado
+OK  12c firma rechaza dominio /task
+OK  12d re-POST tras DONE -> 200 DONE (reconciliacion UNKNOWN)
+OK  13 brain/result sin speech_text -> 422
+OK  14a VOICE_QUERY ttl=60 -> 201
+OK  14b tras el TTL -> EXPIRED
+
+32 comprobaciones OK
+python3 -B verify_jdb1.py
+test_changed_body_with_same_command_id_conflicts (__main__.Vectors.test_changed_body_with_same_command_id_conflicts) ... ok
+test_duplicate_command_after_journal_reload (__main__.Vectors.test_duplicate_command_after_journal_reload) ... ok
+test_expired_at_boundary_rejected_with_fresh_signature (__main__.Vectors.test_expired_at_boundary_rejected_with_fresh_signature) ... ok
+test_invalid_signature_rejected (__main__.Vectors.test_invalid_signature_rejected) ... ok
+test_published_v1 (__main__.Vectors.test_published_v1) ... ok
+test_tampered_body_rejected (__main__.Vectors.test_tampered_body_rejected) ... ok
+test_valid_signature_executes (__main__.Vectors.test_valid_signature_executes) ... ok
+
+----------------------------------------------------------------------
+Ran 7 tests in 0.003s
+
+OK
+Swift, Xcode e iPhone: pendientes.
