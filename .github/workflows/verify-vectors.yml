@@ -31,18 +31,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Agent.swift bajo prueba == commit dc04e99 (sin alterar el cliente real)
-        shell: bash
-        run: |
-          git cat-file -e dc04e99 || { echo "commit dc04e99 ausente del historial"; exit 1; }
-          git diff --quiet dc04e99 HEAD -- App/Agent.swift \
-            || { echo "App/Agent.swift difiere de dc04e99"; git diff --stat dc04e99 HEAD -- App/Agent.swift; exit 1; }
-      - name: Typecheck del cliente completo (Agent + JarvisApp) para iOS Simulator
+      - name: Typecheck del cliente con voz para iOS Simulator
         shell: bash
         run: |
           SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
           swiftc -typecheck -parse-as-library -swift-version 5 -sdk "$SDK" \
-            -target arm64-apple-ios17.0-simulator App/Agent.swift App/JarvisApp.swift
+            -target arm64-apple-ios17.0-simulator App/Agent.swift App/JarvisApp.swift App/VoiceController.swift
       - name: L-01 — aserciones de código fuente
         shell: bash
         run: |

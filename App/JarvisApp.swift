@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import SwiftUI
 
@@ -13,6 +14,7 @@ struct JarvisApp: App {
     @MainActor
     struct StatusView: View {
         @StateObject private var agent = Agent()
+        @StateObject private var voice = VoiceController()
         @Environment(\.scenePhase) private var scenePhase
         @AppStorage("gatewayURL") private var address = ""
         // L-01: la INTENCIÓN de sondeo persiste entre cierres forzados y reinicios.
@@ -26,6 +28,36 @@ struct JarvisApp: App {
         var body: some View {
             NavigationView {
                 Form {
+                    Section(header: Text("Voz")) {
+                        Text(voice.status)
+                        if !voice.transcript.isEmpty { Text(voice.transcript) }
+                        if let reply = voice.reply {
+                            Text(reply.display_text)
+                            Text("Acción: " + reply.action_status)
+                            ForEach(reply.evidence_refs.indices, id: \.self) { index in
+                                Text(reply.evidence_refs[index])
+                            }
+                        }
+                        if voice.listening {
+                            Button("Terminar dictado") { voice.finishDictation() }
+                        } else if voice.canSend {
+                            Button("Enviar consulta") { voice.send(using: agent, address: address) }
+                                .disabled(!foreground || !enabled)
+                        } else {
+                            Button(voice.sessionOpen ? "Dictar siguiente turno" : "Pulsar micrófono") {
+                                voice.listen(wake: false)
+                            }
+                            .disabled(!foreground || voice.talking)
+                            Button("Escuchar «JARVIS»") { voice.listen(wake: true) }
+                                .disabled(!foreground || voice.talking)
+                        }
+                        if voice.sessionOpen {
+                            Button("Cerrar sesión de voz") { voice.close() }
+                        } else {
+                            Button("Probar voz es-MX") { voice.testVoice() }
+                                .disabled(!foreground || voice.talking)
+                        }
+                    }
                     Section(header: Text("Dispositivo")) {
                         Text(Credential.device)
                         Text(!enabled ? "Sondeo detenido" : (foreground ? agent.status : "Sondeo pausado (segundo plano); se reanuda al volver"))
@@ -78,6 +110,20 @@ struct JarvisApp: App {
                 .navigationTitle("JARVIS Device Agent")
             }
             .navigationViewStyle(.stack)
+            .onChange(of: scenePhase) { phase in
+                if phase == .background || (phase == .inactive && (voice.listening || voice.talking)) {
+                    voice.close()
+                }
+            }
+            .onChange(of: enabled) { isEnabled in
+                if !isEnabled { voice.close() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { event in
+                if let type = event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                   type == AVAudioSession.InterruptionType.began.rawValue {
+                    voice.close(message: "Audio interrumpido")
+                }
+            }
             // Sondeo SOLO en primer plano. Al abrir (o volver a .active) con la intención guardada, reanuda solo.
             .task(id: enabled && foreground) {
                 guard enabled && foreground else { return }

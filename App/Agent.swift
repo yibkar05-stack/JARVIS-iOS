@@ -6,7 +6,7 @@ import Network
 import UIKit
 
 enum AgentError: Error {
-    case keychain(OSStatus), response, invalidURL, invalidCommand
+    case keychain(OSStatus), response, invalidURL, invalidCommand, unverifiedVoice
 }
 
 enum Credential {
@@ -99,10 +99,10 @@ struct CommandAck: Encodable {
 
 enum DeliverySignature {
     static func verifies(_ signature: String, body: Data,
-                         key: Curve25519.Signing.PublicKey) -> Bool {
+                         key: Curve25519.Signing.PublicKey, domain: String = "JDB-1\n") -> Bool {
         guard let bytes = Data(base64Encoded: signature), bytes.count == 64,
               bytes.base64EncodedString() == signature else { return false }
-        var signedBytes = Data("JDB-1\n".utf8)
+        var signedBytes = Data(domain.utf8)
         signedBytes.append(body)
         return key.isValidSignature(bytes, for: signedBytes)
     }
@@ -123,6 +123,100 @@ struct SignedDelivery {
     static func digest(_ body: Data) -> String {
         SHA256.hash(data: body).map { String(format: "%02x", $0) }.joined()
     }
+}
+
+struct VoiceQuery: Encodable {
+    struct Payload: Encodable {
+        let session_id: String
+        let locale = "es-MX"
+        let transcript: String
+    }
+
+    let `protocol` = "JDB-1"
+    let device_id = Credential.device
+    let origin = "device"
+    let capability = "VOICE_QUERY"
+    let requires_approval = false
+    let command_id: String
+    let issued_at: Int
+    let expires_at: Int
+    let payload: Payload
+}
+
+struct VoiceReply: Decodable {
+    let status: String
+    let display_text: String
+    let speech_text: String
+    let evidence_refs: [String]
+    let action_status: String
+}
+
+private struct VoiceReceipt: Decodable {
+    let command_id: String
+    let status: String
+}
+
+struct VerifiedVoiceRead {
+    static let domain = "JDB-1/VOICE_QUERY/GET-RESPONSE/v1\n"
+
+    private struct Envelope: Decodable {
+        let version: Int
+        let device_id: String
+        let command_id: String
+        let status: String
+        let issued_at: Int
+        let expires_at: Int
+        let result: VoiceReply?
+    }
+
+    enum State {
+        case pending
+        case done(VoiceReply)
+        case expired
+    }
+
+    private let commandID: String
+    private let state: State
+
+    init(body: Data, signature: String?, key: Curve25519.Signing.PublicKey,
+         commandID: String, now: TimeInterval) throws {
+        guard let signature,
+              DeliverySignature.verifies(signature, body: body, key: key, domain: Self.domain),
+              let envelope = try? JSONDecoder().decode(Envelope.self, from: body),
+              envelope.version == 1, envelope.device_id == Credential.device,
+              envelope.command_id == commandID,
+              envelope.issued_at > 0, envelope.issued_at <= Int.max - 15,
+              envelope.expires_at == envelope.issued_at + 15,
+              Double(envelope.issued_at) <= now, now < Double(envelope.expires_at) else {
+            throw AgentError.unverifiedVoice
+        }
+        self.commandID = commandID
+        switch (envelope.status, envelope.result) {
+        case ("QUEUED", nil), ("ACKED", nil):
+            state = .pending
+        case ("EXPIRED", nil):
+            state = .expired
+        case ("DONE", .some(let reply)) where reply.status == "ok" || reply.status == "error":
+            state = .done(reply)
+        default:
+            throw AgentError.unverifiedVoice
+        }
+    }
+
+    func accept(for pending: inout String?) -> State? {
+        guard pending == commandID else { return nil }
+        switch state {
+        case .pending: break
+        case .done, .expired: pending = nil
+        }
+        return state
+    }
+}
+
+enum VoiceDispatch {
+    case accepted
+    case unknown
+    case rejected(Int)
 }
 
 final class RejectRedirect: NSObject, URLSessionTaskDelegate {
@@ -153,8 +247,10 @@ struct Gateway {
         self.signingKey = signingKey
     }
 
-    private func request(_ endpoint: String) -> URLRequest {
-        var request = URLRequest(url: base.appendingPathComponent(endpoint), timeoutInterval: 10)
+    private func request(_ endpoint: String, id: String? = nil) -> URLRequest {
+        let route = base.appendingPathComponent(endpoint)
+        let url = id.map { route.appendingPathComponent($0) } ?? route
+        var request = URLRequest(url: url, timeoutInterval: 10)
         request.setValue("Bearer " + credential, forHTTPHeaderField: "Authorization")
         request.setValue(Credential.device, forHTTPHeaderField: "X-Device-ID")
         return request
@@ -185,6 +281,65 @@ struct Gateway {
         guard let status = (response as? HTTPURLResponse)?.statusCode,
               (200..<300).contains(status) else { throw AgentError.response }
     }
+
+    private static let voicePollingSession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 0.4
+        configuration.timeoutIntervalForResource = 0.45
+        configuration.urlCache = nil
+        return URLSession(configuration: configuration, delegate: RejectRedirect(), delegateQueue: nil)
+    }()
+
+    func dispatchVoice(_ query: VoiceQuery) async throws -> VoiceDispatch {
+        var request = request("commands")
+        request.httpMethod = "POST"
+        request.timeoutInterval = 2
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(query)
+        do {
+            let (bytes, response) = try await Self.session.bytes(for: request)
+            guard let code = (response as? HTTPURLResponse)?.statusCode else { return .unknown }
+            switch code {
+            case 200, 201:
+                let body = try await voiceBody(bytes)
+                let state = try JSONDecoder().decode(VoiceReceipt.self, from: body)
+                guard state.command_id == query.command_id,
+                      code != 201 || state.status == "QUEUED" else { return .unknown }
+                return .accepted
+            case 400, 401, 403, 409, 422:
+                return .rejected(code)
+            default:
+                return .unknown
+            }
+        } catch {
+            try Task.checkCancellation()
+            return .unknown
+        }
+    }
+
+    func readVoice(_ commandID: String) async throws -> VerifiedVoiceRead? {
+        var request = request("commands", id: commandID)
+        request.timeoutInterval = 0.4
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        let (bytes, response) = try await Self.voicePollingSession.bytes(for: request)
+        guard let response = response as? HTTPURLResponse, response.statusCode == 200 else { return nil }
+        guard response.value(forHTTPHeaderField: "Content-Type")?.lowercased() == "application/json",
+              let signature = response.value(forHTTPHeaderField: "X-Jarvis-Ed25519") else {
+            throw AgentError.unverifiedVoice
+        }
+        let body = try await voiceBody(bytes)
+        return try VerifiedVoiceRead(body: body, signature: signature, key: signingKey,
+                                     commandID: commandID, now: Date().timeIntervalSince1970)
+    }
+
+    private func voiceBody(_ bytes: URLSession.AsyncBytes) async throws -> Data {
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < 262_144 else { throw AgentError.unverifiedVoice }
+            data.append(byte)
+        }
+        return data
+    }
 }
 
 struct CachedResult: Codable {
@@ -213,6 +368,17 @@ final class Agent: ObservableObject {
     }
 
     deinit { monitor.cancel() }
+
+    func voiceGateway(address: String) throws -> Gateway {
+        guard let credential = try Credential.load(),
+              let encodedKey = try Credential.load(service: Credential.signingService),
+              let key = Data(base64Encoded: encodedKey), key.count == 32 else {
+            throw AgentError.response
+        }
+        let gateway = try Gateway(address: address, credential: credential,
+                                  signingKey: Curve25519.Signing.PublicKey(rawRepresentation: key))
+        return gateway
+    }
 
     func run(address: String) async {
         while active {

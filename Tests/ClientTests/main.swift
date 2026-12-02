@@ -399,5 +399,69 @@ if blockMsg == nil {
     report("P4-5", "replay íntegro", [], blocked: blockMsg)
 }
 
+do {
+    let key = Curve25519.Signing.PrivateKey()
+    let otherKey = Curve25519.Signing.PrivateKey()
+    let id = UUID().uuidString.lowercased()
+    let issued = 1_700_000_000
+    let result: [String: Any] = [
+        "status": "ok", "display_text": "Resultado de prueba", "speech_text": "Texto para voz",
+        "evidence_refs": ["fixture:1"], "action_status": "sin acción"
+    ]
+    func body(status: String = "DONE", device: String = Credential.device,
+              reply: Any? = nil) -> Data {
+        try! JSONSerialization.data(withJSONObject: [
+            "version": 1, "device_id": device, "command_id": id,
+            "status": status, "issued_at": issued, "expires_at": issued + 15,
+            "result": reply ?? result
+        ], options: [.sortedKeys])
+    }
+    func sign(_ bytes: Data, using signer: Curve25519.Signing.PrivateKey? = nil,
+              domain: String = "JDB-1/VOICE_QUERY/GET-RESPONSE/v1\n") -> String {
+        try! (signer ?? key).signature(for: Data(domain.utf8) + bytes).base64EncodedString()
+    }
+    func verify(_ bytes: Data, _ signature: String?, expected: String? = nil,
+                now: Int? = nil) -> VerifiedVoiceRead? {
+        try? VerifiedVoiceRead(body: bytes, signature: signature, key: key.publicKey,
+                               commandID: expected ?? id, now: Double(now ?? issued))
+    }
+    let raw = body()
+    let signature = sign(raw)
+    var alteredReply = result
+    alteredReply["speech_text"] = "Texto alterado"
+    var pending: String? = id
+    let valid = verify(raw, signature)
+    let authorized: Bool
+    if case .done(let reply)? = valid?.accept(for: &pending) {
+        authorized = reply.speech_text == "Texto para voz"
+    } else {
+        authorized = false
+    }
+    let replayBlocked = valid?.accept(for: &pending) == nil
+    let expired = body(status: "EXPIRED", reply: NSNull())
+    var pendingExpired: String? = id
+    let acceptsSignedExpiry: Bool
+    if case .expired? = verify(expired, sign(expired))?.accept(for: &pendingExpired) {
+        acceptsSignedExpiry = pendingExpired == nil
+    } else {
+        acceptsSignedExpiry = false
+    }
+    report("C3", "Autenticación y autorización de reproducción de VOICE_QUERY", [
+        ("firma válida autoriza", authorized),
+        ("firma ausente bloquea", verify(raw, nil) == nil),
+        ("firma falsificada bloquea", verify(raw, sign(raw, using: otherKey)) == nil),
+        ("speech_text modificado bloquea", verify(body(reply: alteredReply), signature) == nil),
+        ("estado modificado bloquea", verify(expired, signature) == nil),
+        ("otro comando bloquea", verify(raw, signature, expected: UUID().uuidString.lowercased()) == nil),
+        ("otro destinatario bloquea", verify(body(device: "OTRO"), sign(body(device: "OTRO"))) == nil),
+        ("dominio de /task bloquea", verify(raw, sign(raw, domain: "JDB-1\n")) == nil),
+        ("respuesta repetida no autoriza de nuevo", replayBlocked),
+        ("firma caducada bloquea en el límite", verify(raw, signature, now: issued + 15) == nil),
+        ("emisión futura bloquea", verify(raw, signature, now: issued - 1) == nil),
+        ("EXPIRED firmado se acepta sin voz", acceptsSignedExpiry),
+        ("EXPIRED sin firma bloquea", verify(expired, nil) == nil)
+    ])
+}
+
 print("== RESUMEN: PASS= \(tally["PASS"]!) FAIL= \(tally["FAIL"]!) BLOCKED= \(tally["BLOCKED"]!) ==")
 exit(tally["FAIL"]! == 0 && tally["BLOCKED"]! == 0 ? 0 : 1)
