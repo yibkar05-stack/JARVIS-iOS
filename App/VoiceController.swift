@@ -4,7 +4,7 @@ import Speech
 import SwiftUI
 
 @MainActor
-final class VoiceController: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
+final class VoiceController: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
     @Published private(set) var status = "Completado"
     @Published private(set) var transcript = ""
     @Published private(set) var reply: VoiceReply?
@@ -18,6 +18,7 @@ final class VoiceController: NSObject, ObservableObject, AVSpeechSynthesizerDele
     private let engine = AVAudioEngine()
     private let synthesizer = AVSpeechSynthesizer()
     private var utterance: AVSpeechUtterance?
+    private var audioPlayer: AVAudioPlayer?
     private var speechCompletionStatus = "Completado"
     private var playbackCompletion: (() -> Void)?
     private(set) var fullDictation = ""
@@ -306,6 +307,41 @@ final class VoiceController: NSObject, ObservableObject, AVSpeechSynthesizerDele
         synthesizer.speak(item)
     }
 
+    /// Reproduce la respuesta como audio neuronal (MP3 descargado del
+    /// gateway). Si el archivo no se puede reproducir, cae a la voz del
+    /// sistema con el mismo texto.
+    func playRelayAudio(file url: URL, fallback text: String, finished: @escaping () -> Void) {
+        guard !listening, !talking, !awaitingResult else { return }
+        do {
+            let audio = AVAudioSession.sharedInstance()
+            try audio.setCategory(.playback, mode: .spokenAudio)
+            try audio.setActive(true)
+            let player = try AVAudioPlayer(contentsOf: url)
+            player.delegate = self
+            audioPlayer = player
+            talking = true
+            status = "Hablando"
+            playbackCompletion = finished
+            player.play()
+        } catch {
+            speak(text)
+            if talking { playbackCompletion = finished }
+        }
+    }
+
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        Task { @MainActor in
+            guard self.audioPlayer === player else { return }
+            self.audioPlayer = nil
+            self.talking = false
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            self.status = "Completado"
+            let completed = self.playbackCompletion
+            self.playbackCompletion = nil
+            completed?()
+        }
+    }
+
     func playRelay(_ text: String, finished: @escaping () -> Void) {
         guard !listening, !talking, !awaitingResult else { return }
         speak(text)
@@ -333,6 +369,8 @@ final class VoiceController: NSObject, ObservableObject, AVSpeechSynthesizerDele
         fullDictation = ""
         utterance = nil
         synthesizer.stopSpeaking(at: .immediate)
+        audioPlayer?.stop()
+        audioPlayer = nil
         talking = false
         awaitingResult = false
         sessionOpen = false

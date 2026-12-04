@@ -164,8 +164,15 @@ struct JarvisApp: App {
                     relay.expireConfirmation()
                     if !voice.talking, !voice.listening, relay.pendingUntil == nil,
                        let row = try? relay.next() {
-                        voice.playRelay("\(row.sender) responde: \(row.voice_line)") {
-                            relay.finish(row)
+                        let spoken = "\(row.sender) responde: \(row.voice_line)"
+                        if let file = relay.localAudio(for: row) {
+                            voice.playRelayAudio(file: file, fallback: spoken) {
+                                relay.finish(row)
+                            }
+                        } else {
+                            voice.playRelay(spoken) {
+                                relay.finish(row)
+                            }
                         }
                     }
                     // Transporte del relevo por el gateway: sube las órdenes

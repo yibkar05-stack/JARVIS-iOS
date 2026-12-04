@@ -7,6 +7,7 @@ struct RelayResult: Codable, Identifiable {
     let `protocol`, type, delivery_id, message_id, mission_id, device_id: String
     let sender, locale, voice_line: String
     let sequence: Int
+    let audio_path: String?
     var id: String { delivery_id }
 }
 
@@ -256,6 +257,13 @@ final class RelayLab: ObservableObject {
         }
     }
 
+    /// Archivo MP3 local (voz neuronal) ya descargado para esta respuesta.
+    func localAudio(for row: RelayResult) -> URL? {
+        guard row.audio_path != nil, let dir = try? directory() else { return nil }
+        let file = dir.appendingPathComponent("audio-" + row.delivery_id + ".mp3")
+        return FileManager.default.fileExists(atPath: file.path) ? file : nil
+    }
+
     func finish(_ row: RelayResult) {
         guard !history.contains(where: { $0.id == row.id }) else { return }
         do {
@@ -301,6 +309,16 @@ extension RelayLab {
         }
         if let data = await gateway.fetchRelayInbox() {
             try? data.write(to: dir.appendingPathComponent("inbox.json"), options: .atomic)
+            if let rows = try? JSONDecoder().decode([RelayResult].self, from: data) {
+                for row in rows {
+                    guard let path = row.audio_path else { continue }
+                    let file = dir.appendingPathComponent("audio-" + row.delivery_id + ".mp3")
+                    if !FileManager.default.fileExists(atPath: file.path),
+                       let audio = await gateway.fetchRelayAudio(path) {
+                        try? audio.write(to: file, options: .atomic)
+                    }
+                }
+            }
         }
         for row in history where !reported.contains(row.delivery_id) {
             if await gateway.reportRelayPlayed(row.delivery_id) {

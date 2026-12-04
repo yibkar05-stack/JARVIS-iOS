@@ -535,6 +535,15 @@ extension Gateway {
         } catch { return nil }
     }
 
+    func fetchRelayAudio(_ path: String) async -> Data? {
+        let trimmed = path.hasPrefix("/") ? String(path.dropFirst()) : path
+        do {
+            let (data, response) = try await Self.session.data(for: request(trimmed))
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+            return data
+        } catch { return nil }
+    }
+
     func reportRelayPlayed(_ deliveryID: String) async -> Bool {
         struct Played: Encodable { let delivery_id: String }
         var request = request("relay-played")
