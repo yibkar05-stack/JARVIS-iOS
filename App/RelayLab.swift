@@ -43,8 +43,13 @@ final class RelayLab: ObservableObject {
             .folding(options: .diacriticInsensitive, locale: Locale(identifier: "es_MX"))
         var words = folded.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
         let wake: Set<String> = ["jarvis", "yarvis", "harvis", "jarbis", "jarviz",
-                                 "llarvis", "yarbis", "jarvi", "charvis", "yarvi"]
-        if let first = words.first, wake.contains(first) { words.removeFirst() }
+                                 "llarvis", "yarbis", "jarvi", "charvis", "yarvi",
+                                 "arbis", "arvis", "arbiz"]
+        if let first = words.first, wake.contains(first) {
+            words.removeFirst()
+        } else if words.count >= 2, words[0] == "y", wake.contains(words[1]) {
+            words.removeFirst(2)
+        }
         guard words.count >= 2, words[0] == "dile" else { return nil }
         var idx = 1
         var recipient = "MAUS"
@@ -56,8 +61,9 @@ final class RelayLab: ObservableObject {
             recipient = known
             idx += 2
         }
-        guard words.count > idx, words[idx] == "que" else { return nil }
-        let bodyWords = words[(idx + 1)...]
+        if words.count > idx, words[idx] == "que" { idx += 1 }
+        guard words.count > idx else { return nil }
+        let bodyWords = words[idx...]
         guard !bodyWords.isEmpty else { return nil }
         return (recipient, bodyWords.joined(separator: " "))
     }
@@ -115,7 +121,7 @@ final class RelayLab: ObservableObject {
                        "alpha": "ALPHA", "alfa": "ALPHA", "beta": "BETA",
                        "codex": "CODEX", "códex": "CODEX"]
         let expression = try! NSRegularExpression(
-            pattern: #"^\s*jarvis[\s,;:.!?¡¿-]+dile\s+(?:a\s+(\S+)\s+)?que\s+(.+?)\s*$"#,
+            pattern: #"^\s*jarvis[\s,;:.!?¡¿-]+dile\s+(?:a\s+(\S+)\s+)?(?:que\s+)?(.+?)\s*$"#,
             options: .caseInsensitive)
         guard transcript.unicodeScalars.count <= 1000,
               !transcript.unicodeScalars.contains(where: {
