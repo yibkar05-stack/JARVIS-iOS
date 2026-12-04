@@ -19,6 +19,8 @@ final class VoiceController: NSObject, ObservableObject, AVSpeechSynthesizerDele
     private let synthesizer = AVSpeechSynthesizer()
     private var utterance: AVSpeechUtterance?
     private var speechCompletionStatus = "Completado"
+    private var playbackCompletion: (() -> Void)?
+    private(set) var fullDictation = ""
     private var recognition: SFSpeechRecognitionTask?
     private var audioRequest: SFSpeechAudioBufferRecognitionRequest?
     private var work: Task<Void, Never>?
@@ -122,6 +124,7 @@ final class VoiceController: NSObject, ObservableObject, AVSpeechSynthesizerDele
     private func receive(_ text: String?, final: Bool, failed: Bool, attempt: UUID) {
         guard generation == attempt else { return }
         if let text {
+            fullDictation = text
             if wakeOnly {
                 guard let prefix = text.range(
                     of: #"^\s*jarvis\b[\s,;:.!?¡¿-]*"#,
@@ -303,6 +306,12 @@ final class VoiceController: NSObject, ObservableObject, AVSpeechSynthesizerDele
         synthesizer.speak(item)
     }
 
+    func playRelay(_ text: String, finished: @escaping () -> Void) {
+        guard !listening, !talking, !awaitingResult else { return }
+        speak(text)
+        if talking { playbackCompletion = finished }
+    }
+
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer,
                                      didFinish utterance: AVSpeechUtterance) {
         let identity = ObjectIdentifier(utterance)
@@ -312,11 +321,16 @@ final class VoiceController: NSObject, ObservableObject, AVSpeechSynthesizerDele
             self.utterance = nil
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             status = self.speechCompletionStatus
+            let completed = self.playbackCompletion
+            self.playbackCompletion = nil
+            completed?()
         }
     }
 
     func close(message: String = "Completado") {
         resetWork()
+        playbackCompletion = nil
+        fullDictation = ""
         utterance = nil
         synthesizer.stopSpeaking(at: .immediate)
         talking = false

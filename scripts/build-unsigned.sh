@@ -17,7 +17,7 @@ plutil -lint "$app/Info.plist"
 xcrun --sdk iphoneos swiftc -sdk "$sdk" -target arm64-apple-ios15.0 \
     -swift-version 5 -O -parse-as-library -module-name JARVIS \
     -Xlinker -no_adhoc_codesign -Xlinker -no_uuid \
-    App/Agent.swift App/JarvisApp.swift App/VoiceController.swift -o "$app/JARVIS"
+    App/Agent.swift App/JarvisApp.swift App/VoiceController.swift App/RelayLab.swift -o "$app/JARVIS"
 
 xcrun lipo "$app/JARVIS" -verify_arch arm64
 load_commands="$(xcrun otool -l "$app/JARVIS")"

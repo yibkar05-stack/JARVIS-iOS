@@ -15,6 +15,7 @@ struct JarvisApp: App {
     struct StatusView: View {
         @StateObject private var agent = Agent()
         @StateObject private var voice = VoiceController()
+        @StateObject private var relay = RelayLab()
         @Environment(\.scenePhase) private var scenePhase
         @AppStorage("gatewayURL") private var address = ""
         // L-01: la INTENCIÓN de sondeo persiste entre cierres forzados y reinicios.
@@ -56,6 +57,21 @@ struct JarvisApp: App {
                         } else {
                             Button("Probar voz es-MX") { voice.testVoice() }
                                 .disabled(!foreground || voice.talking)
+                        }
+                    }
+                    Section(header: Text("Relevo a la cuadrilla")) {
+                        if !relay.status.isEmpty { Text(relay.status) }
+                        if let deadline = relay.pendingUntil {
+                            if Date() < deadline {
+                                Button("Confirmar envío") { Task { await relay.confirm() } }
+                            }
+                            Button("Cancelar") { relay.cancel() }
+                        }
+                        ForEach(relay.history) { row in
+                            Button("Volver a escuchar a \(row.sender)") {
+                                voice.playRelay("\(row.sender) responde: \(row.voice_line)") {}
+                            }
+                            .disabled(voice.talking || voice.listening)
                         }
                     }
                     Section(header: Text("Dispositivo")) {
@@ -117,6 +133,31 @@ struct JarvisApp: App {
             }
             .onChange(of: enabled) { isEnabled in
                 if !isEnabled { voice.close() }
+            }
+            // Relevo JARVIS-VOICE-v1: un dictado con la gramática «Jarvis, dile a…»
+            // se aparta del flujo de consulta y entra al relevo firmado.
+            .onChange(of: voice.canSend) { ready in
+                guard ready, RelayLab.isTrigger(voice.fullDictation) else { return }
+                let text = voice.fullDictation
+                voice.close()
+                Task { await relay.receiveDictation(text) }
+            }
+            // Bucle del relevo en primer plano: prepara la llave del dispositivo,
+            // vence confirmaciones y reproduce las respuestas de la cuadrilla.
+            .task(id: foreground) {
+                guard foreground else { return }
+                relay.prepare()
+                while !Task.isCancelled {
+                    relay.expireConfirmation()
+                    if !voice.talking, !voice.listening, relay.pendingUntil == nil,
+                       let row = try? relay.next() {
+                        voice.playRelay("\(row.sender) responde: \(row.voice_line)") {
+                            relay.finish(row)
+                        }
+                    }
+                    do { try await Task.sleep(nanoseconds: 1_000_000_000) }
+                    catch { return }
+                }
             }
             .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { event in
                 if let type = event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,

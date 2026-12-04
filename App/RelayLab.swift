@@ -1,0 +1,216 @@
+import CryptoKit
+import Foundation
+import LocalAuthentication
+import SwiftUI
+
+struct RelayResult: Codable, Identifiable {
+    let `protocol`, type, delivery_id, message_id, mission_id, device_id: String
+    let sender, locale, voice_line: String
+    let sequence: Int
+    var id: String { delivery_id }
+}
+
+@MainActor
+final class RelayLab: ObservableObject {
+    @Published private(set) var status = ""
+    @Published private(set) var pendingUntil: Date?
+    @Published private(set) var history: [RelayResult] = []
+    private var pending: (transcript: String, recipient: String, body: String)?
+    private var confirming = false
+    private let keyService = "com.jarvis.voice-relay.lab-ed25519"
+    // Identidad única del dispositivo: la registrada en el gateway (JARVIS-IP8-001).
+    // Vive en Credential.device (Agent.swift); ninguna otra constante puede divergir.
+    private var device: String { Credential.device }
+    private let wire = "JARVIS-VOICE-v1"
+
+    static func isTrigger(_ text: String) -> Bool {
+        text.range(of: #"^\s*jarvis[\s,;:.!?¡¿-]+dile\b"#,
+                   options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    private func directory() throws -> URL {
+        let url = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask,
+                                               appropriateFor: nil, create: true)
+            .appendingPathComponent("RelayLab", isDirectory: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    private func key() throws -> Curve25519.Signing.PrivateKey {
+        if let encoded = try Credential.load(service: keyService) {
+            guard let data = Data(base64Encoded: encoded) else { throw AgentError.response }
+            return try Curve25519.Signing.PrivateKey(rawRepresentation: data)
+        }
+        let generated = Curve25519.Signing.PrivateKey()
+        try Credential.save(generated.rawRepresentation.base64EncodedString(), service: keyService)
+        return generated
+    }
+
+    func prepare() {
+        do {
+            let url = try directory()
+            try key().publicKey.rawRepresentation.write(to: url.appendingPathComponent("public.key"),
+                                                       options: .atomic)
+            let historyURL = url.appendingPathComponent("played.json")
+            if FileManager.default.fileExists(atPath: historyURL.path) {
+                history = try JSONDecoder().decode([RelayResult].self, from: Data(contentsOf: historyURL))
+            }
+        } catch {
+            status = "No se pudo abrir el laboratorio"
+        }
+    }
+
+    func receiveDictation(_ transcript: String) async {
+        guard !confirming else { return }
+        if let until = pendingUntil {
+            let response = transcript.lowercased().trimmingCharacters(in: .punctuationCharacters)
+            if response == "cancela" || Date() >= until {
+                cancel()
+                status = "Confirmación cancelada o vencida"
+                return
+            }
+            if response == "sí, confirma" || response == "confirma el envío" {
+                await confirm()
+                return
+            }
+        }
+        let aliases = ["maus": "MAUS", "mouse": "MAUS", "mause": "MAUS",
+                       "alpha": "ALPHA", "alfa": "ALPHA", "beta": "BETA",
+                       "codex": "CODEX", "códex": "CODEX"]
+        let expression = try! NSRegularExpression(
+            pattern: #"^\s*jarvis[\s,;:.!?¡¿-]+dile\s+(?:a\s+(\S+)\s+)?que\s+(.+?)\s*$"#,
+            options: .caseInsensitive)
+        guard transcript.unicodeScalars.count <= 1000,
+              !transcript.unicodeScalars.contains(where: {
+                  $0.value < 32 || [133, 8232, 8233].contains($0.value)
+              }),
+              let match = expression.firstMatch(in: transcript, range: NSRange(transcript.startIndex..., in: transcript)),
+              let bodyRange = Range(match.range(at: 2), in: transcript),
+              !transcript[bodyRange].trimmingCharacters(in: .whitespaces).isEmpty else {
+            status = "Di «Jarvis, dile a [destinatario] que…»"
+            return
+        }
+        let recipient: String
+        if let nameRange = Range(match.range(at: 1), in: transcript) {
+            guard let known = aliases[transcript[nameRange].lowercased()] else {
+                status = "¿A quién quieres enviar el mensaje? Repite la orden con el nombre."
+                return
+            }
+            recipient = known
+        } else {
+            recipient = "MAUS"
+        }
+        let body = String(transcript[bodyRange])
+        if body.lowercased().range(of: #"^(?:cuál es|informa) el (?:estado|avance)(?: actual)?[?.]?$"#,
+                                  options: .regularExpression) != nil {
+            cancel()
+            stage(transcript, recipient, body, confirmed: false)
+        } else {
+            pending = (transcript, recipient, body)
+            pendingUntil = Date().addingTimeInterval(30)
+            status = "¿Confirmas el envío a \(recipient)?"
+        }
+    }
+
+    func cancel() {
+        pending = nil
+        pendingUntil = nil
+        status = "Envío cancelado"
+    }
+
+    func expireConfirmation() {
+        if let until = pendingUntil, Date() >= until {
+            cancel()
+            status = "La confirmación venció. Vuelve a dictar la orden."
+        }
+    }
+
+    func confirm() async {
+        guard !confirming, let draft = pending, let deadline = pendingUntil, Date() < deadline else {
+            cancel()
+            return
+        }
+        confirming = true
+        defer { confirming = false }
+        let auth = LAContext()
+        guard (try? await auth.evaluatePolicy(.deviceOwnerAuthentication,
+                                               localizedReason: "Confirmar el relevo de JARVIS")) == true,
+              pendingUntil == deadline, Date() < deadline else {
+            cancel()
+            status = "Confirmación vencida o no autenticada"
+            return
+        }
+        cancel()
+        stage(draft.transcript, draft.recipient, draft.body, confirmed: true)
+    }
+
+    private func stage(_ transcript: String, _ recipient: String, _ body: String, confirmed: Bool) {
+        let id = UUID().uuidString.lowercased()
+        let now = Int(Date().timeIntervalSince1970)
+        var message: [String: Any] = [
+            "protocol": wire, "type": "VOICE_RELAY", "message_id": id, "device_id": device,
+            "key_id": Credential.device, "created_at": now, "expires_at": now + 300,
+            "nonce": UUID().uuidString.lowercased(), "recipient": recipient, "supervisor": "MAUS",
+            "locale": "es-MX", "transcript": transcript, "body": body, "signature_alg": "Ed25519",
+            "confirmation": ["required": confirmed, "confirmed": confirmed,
+                             "confirmed_at": confirmed ? now as Any : NSNull()] as [String: Any]
+        ]
+        do {
+            let payload = try Self.canonical(message)
+            message["signature"] = try key().signature(for: payload).base64EncodedString()
+            let path = try directory().appendingPathComponent("relay-\(id).json")
+            try Self.canonical(message).write(to: path, options: .atomic)
+            status = "Relevo para \(recipient) guardado en el laboratorio"
+        } catch {
+            status = "No se pudo guardar el relevo"
+        }
+    }
+
+    // Interna (no privada) para que la batería de vectores cruzados Swift↔Python
+    // del workflow pueda ejercer exactamente este código.
+    static func canonical(_ value: Any) throws -> Data {
+        if let object = value as? [String: Any] {
+            var fields: [String] = []
+            for name in object.keys.sorted() {
+                let nameJSON = try canonical(name)
+                let valueJSON = try canonical(object[name]!)
+                fields.append(String(decoding: nameJSON, as: UTF8.self) + ":" +
+                              String(decoding: valueJSON, as: UTF8.self))
+            }
+            return Data(("{" + fields.joined(separator: ",") + "}").utf8)
+        }
+        return try JSONSerialization.data(withJSONObject: value,
+                                          options: [.fragmentsAllowed, .withoutEscapingSlashes])
+    }
+
+    func next() throws -> RelayResult? {
+        let url = try directory().appendingPathComponent("inbox.json")
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let rows = try JSONDecoder().decode([RelayResult].self, from: Data(contentsOf: url))
+        for row in rows {
+            guard row.`protocol` == wire, row.type == "VOICE_RESULT", row.locale == "es-MX",
+                  row.device_id == device, row.mission_id == "JARVIS-VOICE-" + row.message_id,
+                  UUID(uuidString: row.id) != nil, row.sequence > 0,
+                  ["MAUS", "ALPHA", "BETA", "CODEX"].contains(row.sender),
+                  !row.voice_line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  row.voice_line.unicodeScalars.count <= 180,
+                  !row.voice_line.unicodeScalars.contains(where: CharacterSet.newlines.contains)
+            else { throw AgentError.response }
+        }
+        return rows.sorted { $0.sequence < $1.sequence }.first { row in
+            !history.contains { $0.id == row.id }
+        }
+    }
+
+    func finish(_ row: RelayResult) {
+        guard !history.contains(where: { $0.id == row.id }) else { return }
+        do {
+            let updated = history + [row]
+            let url = try directory().appendingPathComponent("played.json")
+            try JSONEncoder().encode(updated).write(to: url, options: .atomic)
+            history = updated
+        } catch {
+            status = "El recibo quedó pendiente"
+        }
+    }
+}

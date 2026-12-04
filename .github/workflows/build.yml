@@ -16,6 +16,32 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
+      - name: Vectores cruzados del relevo JARVIS-VOICE-v1 (Swift↔Python)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv /tmp/vecvenv
+          /tmp/vecvenv/bin/pip install -q cryptography
+          /tmp/vecvenv/bin/python Tests/gen_relay_vectors.py > Tests/relay-vectors.json
+          SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
+          swiftc -swift-version 5 -sdk "$SDK" -target arm64-apple-ios17.0-simulator \
+            App/Agent.swift App/RelayLab.swift Tests/relay-harness/main.swift \
+            -o /tmp/relay-harness
+          UDID=$(python3 - <<'PY'
+          import json, subprocess
+          d = json.loads(subprocess.check_output(["xcrun","simctl","list","devices","available","-j"]))
+          c = [x for rt, l in d["devices"].items() if "iOS" in rt for x in l if x["name"].startswith("iPhone")]
+          print(c[-1]["udid"])
+          PY
+          )
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          set +e
+          xcrun simctl spawn "$UDID" /tmp/relay-harness "$PWD/Tests/relay-vectors.json" 2>&1 | tee /tmp/relay-harness.log
+          RC=${PIPESTATUS[0]}
+          set -e
+          { echo '### Vectores cruzados del relevo'; echo '```'; cat /tmp/relay-harness.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit $RC
       - name: Build and compare two unsigned IPAs
         shell: bash
         run: |

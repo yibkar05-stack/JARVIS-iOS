@@ -1,0 +1,80 @@
+{
+ "test_public_key_b64": "ebVWLo/mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ=",
+ "cases": [
+  {
+   "payload": {
+    "protocol": "JARVIS-VOICE-v1",
+    "type": "VOICE_RELAY",
+    "message_id": "00000000-0000-4000-8000-0000000000aa",
+    "device_id": "JARVIS-IP8-001",
+    "key_id": "JARVIS-IP8-001",
+    "created_at": 1764800000,
+    "expires_at": 1764800300,
+    "nonce": "00000000-0000-4000-8000-0000000000bb",
+    "recipient": "MAUS",
+    "supervisor": "MAUS",
+    "locale": "es-MX",
+    "transcript": "Jarvis, dile a MAUS que revise el inventario",
+    "body": "revise el inventario",
+    "signature_alg": "Ed25519",
+    "confirmation": {
+     "required": false,
+     "confirmed": false,
+     "confirmed_at": null
+    }
+   },
+   "canonical_b64": "eyJib2R5IjoicmV2aXNlIGVsIGludmVudGFyaW8iLCJjb25maXJtYXRpb24iOnsiY29uZmlybWVkIjpmYWxzZSwiY29uZmlybWVkX2F0IjpudWxsLCJyZXF1aXJlZCI6ZmFsc2V9LCJjcmVhdGVkX2F0IjoxNzY0ODAwMDAwLCJkZXZpY2VfaWQiOiJKQVJWSVMtSVA4LTAwMSIsImV4cGlyZXNfYXQiOjE3NjQ4MDAzMDAsImtleV9pZCI6IkpBUlZJUy1JUDgtMDAxIiwibG9jYWxlIjoiZXMtTVgiLCJtZXNzYWdlX2lkIjoiMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGFhIiwibm9uY2UiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwYmIiLCJwcm90b2NvbCI6IkpBUlZJUy1WT0lDRS12MSIsInJlY2lwaWVudCI6Ik1BVVMiLCJzaWduYXR1cmVfYWxnIjoiRWQyNTUxOSIsInN1cGVydmlzb3IiOiJNQVVTIiwidHJhbnNjcmlwdCI6IkphcnZpcywgZGlsZSBhIE1BVVMgcXVlIHJldmlzZSBlbCBpbnZlbnRhcmlvIiwidHlwZSI6IlZPSUNFX1JFTEFZIn0=",
+   "signature_b64": "ozdfwDCFtLdMLwVAA0ecqId43ZIUs/YItwiGQ4sL5bS/tUSXIEn6yUNx2ZcWnl+9bKlcgsKzymcjq+9W+GmcDQ=="
+  },
+  {
+   "payload": {
+    "protocol": "JARVIS-VOICE-v1",
+    "type": "VOICE_RELAY",
+    "message_id": "00000000-0000-4000-8000-0000000000aa",
+    "device_id": "JARVIS-IP8-001",
+    "key_id": "JARVIS-IP8-001",
+    "created_at": 1764800000,
+    "expires_at": 1764800300,
+    "nonce": "00000000-0000-4000-8000-0000000000bb",
+    "recipient": "BETA",
+    "supervisor": "MAUS",
+    "locale": "es-MX",
+    "transcript": "Jarvis, dile a BETA que audite la fusión del Alavés",
+    "body": "audite la fusión del Alavés",
+    "signature_alg": "Ed25519",
+    "confirmation": {
+     "required": true,
+     "confirmed": true,
+     "confirmed_at": 1764800010
+    }
+   },
+   "canonical_b64": "eyJib2R5IjoiYXVkaXRlIGxhIGZ1c2nDs24gZGVsIEFsYXbDqXMiLCJjb25maXJtYXRpb24iOnsiY29uZmlybWVkIjp0cnVlLCJjb25maXJtZWRfYXQiOjE3NjQ4MDAwMTAsInJlcXVpcmVkIjp0cnVlfSwiY3JlYXRlZF9hdCI6MTc2NDgwMDAwMCwiZGV2aWNlX2lkIjoiSkFSVklTLUlQOC0wMDEiLCJleHBpcmVzX2F0IjoxNzY0ODAwMzAwLCJrZXlfaWQiOiJKQVJWSVMtSVA4LTAwMSIsImxvY2FsZSI6ImVzLU1YIiwibWVzc2FnZV9pZCI6IjAwMDAwMDAwLTAwMDAtNDAwMC04MDAwLTAwMDAwMDAwMDBhYSIsIm5vbmNlIjoiMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGJiIiwicHJvdG9jb2wiOiJKQVJWSVMtVk9JQ0UtdjEiLCJyZWNpcGllbnQiOiJCRVRBIiwic2lnbmF0dXJlX2FsZyI6IkVkMjU1MTkiLCJzdXBlcnZpc29yIjoiTUFVUyIsInRyYW5zY3JpcHQiOiJKYXJ2aXMsIGRpbGUgYSBCRVRBIHF1ZSBhdWRpdGUgbGEgZnVzacOzbiBkZWwgQWxhdsOpcyIsInR5cGUiOiJWT0lDRV9SRUxBWSJ9",
+   "signature_b64": "B2/MTnTqMZR2lyNADkV/VpVYvhzfIakPVrmXAzaQQL436JTLT/C3i4W2gLrwiulWypCM1OMPh3ZQfHTE6K/qAA=="
+  },
+  {
+   "payload": {
+    "protocol": "JARVIS-VOICE-v1",
+    "type": "VOICE_RELAY",
+    "message_id": "00000000-0000-4000-8000-0000000000aa",
+    "device_id": "JARVIS-IP8-001",
+    "key_id": "JARVIS-IP8-001",
+    "created_at": 1764800100,
+    "expires_at": 1764800400,
+    "nonce": "00000000-0000-4000-8000-0000000000bb",
+    "recipient": "CODEX",
+    "supervisor": "MAUS",
+    "locale": "es-MX",
+    "transcript": "Jarvis, dile a CODEX que compile la versión ñandú 2",
+    "body": "compile la versión ñandú 2",
+    "signature_alg": "Ed25519",
+    "confirmation": {
+     "required": false,
+     "confirmed": false,
+     "confirmed_at": null
+    }
+   },
+   "canonical_b64": "eyJib2R5IjoiY29tcGlsZSBsYSB2ZXJzacOzbiDDsWFuZMO6IDIiLCJjb25maXJtYXRpb24iOnsiY29uZmlybWVkIjpmYWxzZSwiY29uZmlybWVkX2F0IjpudWxsLCJyZXF1aXJlZCI6ZmFsc2V9LCJjcmVhdGVkX2F0IjoxNzY0ODAwMTAwLCJkZXZpY2VfaWQiOiJKQVJWSVMtSVA4LTAwMSIsImV4cGlyZXNfYXQiOjE3NjQ4MDA0MDAsImtleV9pZCI6IkpBUlZJUy1JUDgtMDAxIiwibG9jYWxlIjoiZXMtTVgiLCJtZXNzYWdlX2lkIjoiMDAwMDAwMDAtMDAwMC00MDAwLTgwMDAtMDAwMDAwMDAwMGFhIiwibm9uY2UiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwYmIiLCJwcm90b2NvbCI6IkpBUlZJUy1WT0lDRS12MSIsInJlY2lwaWVudCI6IkNPREVYIiwic2lnbmF0dXJlX2FsZyI6IkVkMjU1MTkiLCJzdXBlcnZpc29yIjoiTUFVUyIsInRyYW5zY3JpcHQiOiJKYXJ2aXMsIGRpbGUgYSBDT0RFWCBxdWUgY29tcGlsZSBsYSB2ZXJzacOzbiDDsWFuZMO6IDIiLCJ0eXBlIjoiVk9JQ0VfUkVMQVkifQ==",
+   "signature_b64": "47mluEvN51G/xQYgoDa1WbNEOcO45JLQhPWcTpbhFIgn2RzJ0blork0jeWdjxpSLmrNJ11N5Q89jAplSKBFCCw=="
+  }
+ ]
+}
