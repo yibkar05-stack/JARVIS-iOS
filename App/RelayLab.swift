@@ -167,8 +167,9 @@ final class RelayLab: ObservableObject {
     }
 
     // Interna (no privada) para que la batería de vectores cruzados Swift↔Python
-    // del workflow pueda ejercer exactamente este código.
-    static func canonical(_ value: Any) throws -> Data {
+    // del workflow pueda ejercer exactamente este código. nonisolated: es una
+    // función pura del valor de entrada, sin estado del actor.
+    nonisolated static func canonical(_ value: Any) throws -> Data {
         if let object = value as? [String: Any] {
             var fields: [String] = []
             for name in object.keys.sorted() {
