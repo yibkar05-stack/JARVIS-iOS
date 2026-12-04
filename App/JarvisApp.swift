@@ -24,6 +24,7 @@ struct JarvisApp: App {
         @State private var signingKey = ""
         @State private var credentialStatus = ""
         @State private var stopNotice = ""
+        @State private var lastRelaySync = Date.distantPast
         private var foreground: Bool { scenePhase == .active }
 
         var body: some View {
@@ -166,6 +167,13 @@ struct JarvisApp: App {
                         voice.playRelay("\(row.sender) responde: \(row.voice_line)") {
                             relay.finish(row)
                         }
+                    }
+                    // Transporte del relevo por el gateway: sube las órdenes
+                    // firmadas y baja las respuestas, a lo sumo cada 4 s.
+                    if enabled, Date().timeIntervalSince(lastRelaySync) >= 4,
+                       let gateway = try? agent.voiceGateway(address: address) {
+                        lastRelaySync = Date()
+                        await relay.syncTransport(gateway: gateway)
                     }
                     do { try await Task.sleep(nanoseconds: 1_000_000_000) }
                     catch { return }

@@ -510,3 +510,41 @@ final class Agent: ObservableObject {
                              status: "ok", data: data)
     }
 }
+
+// MARK: - Transporte del relevo JARVIS-VOICE-v1
+// El gateway solo mueve los bytes del relevo; la verificación de la firma
+// Ed25519 la hace el publicador contra el registro de llaves del dispositivo.
+extension Gateway {
+    func uploadRelay(_ data: Data) async -> Bool {
+        var request = request("relay")
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = data
+        do {
+            let (_, response) = try await Self.session.data(for: request)
+            guard let code = (response as? HTTPURLResponse)?.statusCode else { return false }
+            return (200..<300).contains(code)
+        } catch { return false }
+    }
+
+    func fetchRelayInbox() async -> Data? {
+        do {
+            let (data, response) = try await Self.session.data(for: request("relay-inbox"))
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+            return data
+        } catch { return nil }
+    }
+
+    func reportRelayPlayed(_ deliveryID: String) async -> Bool {
+        struct Played: Encodable { let delivery_id: String }
+        var request = request("relay-played")
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONEncoder().encode(Played(delivery_id: deliveryID))
+        do {
+            let (_, response) = try await Self.session.data(for: request)
+            guard let code = (response as? HTTPURLResponse)?.statusCode else { return false }
+            return (200..<300).contains(code)
+        } catch { return false }
+    }
+}

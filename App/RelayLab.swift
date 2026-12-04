@@ -222,3 +222,49 @@ final class RelayLab: ObservableObject {
         }
     }
 }
+
+// MARK: - Transporte real del relevo
+// El laboratorio intercambiaba los archivos por una carpeta compartida; el
+// canal real mueve los mismos bytes por el gateway JDB-1: sube cada
+// relay-<id>.json firmado, baja el inbox.json de respuestas y reporta las
+// entregas ya reproducidas. Ni la firma ni la llave cambian.
+extension RelayLab {
+    func syncTransport(gateway: Gateway) async {
+        guard let dir = try? directory() else { return }
+        let stateURL = dir.appendingPathComponent("transport.json")
+        var uploaded = Set<String>()
+        var reported = Set<String>()
+        if let data = try? Data(contentsOf: stateURL),
+           let state = try? JSONDecoder().decode([String: [String]].self, from: data) {
+            uploaded = Set(state["uploaded"] ?? [])
+            reported = Set(state["reported"] ?? [])
+        }
+        var changed = false
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: dir, includingPropertiesForKeys: nil)) ?? []
+        for file in files.sorted(by: { $0.lastPathComponent < $1.lastPathComponent })
+        where file.lastPathComponent.hasPrefix("relay-") && file.pathExtension == "json" {
+            let mid = file.deletingPathExtension().lastPathComponent
+                .replacingOccurrences(of: "relay-", with: "")
+            guard !uploaded.contains(mid), let data = try? Data(contentsOf: file) else { continue }
+            if await gateway.uploadRelay(data) {
+                uploaded.insert(mid)
+                changed = true
+                status = "Relevo enviado al gateway"
+            }
+        }
+        if let data = await gateway.fetchRelayInbox() {
+            try? data.write(to: dir.appendingPathComponent("inbox.json"), options: .atomic)
+        }
+        for row in history where !reported.contains(row.delivery_id) {
+            if await gateway.reportRelayPlayed(row.delivery_id) {
+                reported.insert(row.delivery_id)
+                changed = true
+            }
+        }
+        if changed, let data = try? JSONEncoder().encode(
+            ["uploaded": Array(uploaded).sorted(), "reported": Array(reported).sorted()]) {
+            try? data.write(to: stateURL, options: .atomic)
+        }
+    }
+}

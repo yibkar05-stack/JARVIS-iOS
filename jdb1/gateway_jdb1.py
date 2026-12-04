@@ -18,6 +18,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 DEVICE = "JARVIS-IP8-001"
 BASE = {"GET_STATUS", "GET_BATTERY", "GET_NETWORK"}
 DEVICE_PATHS = {"/task", "/ack", "/result"}
+RELAY_PATHS = {"/relay", "/relay-inbox", "/relay-played"}
+RELAY_LIMIT = 16384
 CAPABILITIES = {
     "codex": BASE,
     "beta": BASE | {"SAVE_NOTE"},
@@ -85,9 +87,49 @@ def valid_command(obj, kid, now):
     return False
 
 
+
+class RelayStore:
+    """Transporte del relevo JARVIS-VOICE-v1: solo mueve bytes firmados.
+    La verificacion de la firma Ed25519 la hace el publicador-relevo
+    contra el registro de llaves del dispositivo, nunca el gateway."""
+    def __init__(self, path):
+        self.path = path
+        with closing(sqlite3.connect(path)) as db, db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS relays(
+                  message_id TEXT PRIMARY KEY, envelope BLOB NOT NULL,
+                  received_at REAL NOT NULL, state TEXT NOT NULL DEFAULT 'RECEIVED');
+                CREATE TABLE IF NOT EXISTS results(
+                  delivery_id TEXT PRIMARY KEY, row BLOB NOT NULL,
+                  sequence INTEGER NOT NULL, state TEXT NOT NULL DEFAULT 'PENDING',
+                  created_at REAL NOT NULL);
+            """)
+
+    def put(self, message_id, envelope, now):
+        with closing(sqlite3.connect(self.path, timeout=10)) as db, db:
+            cur = db.execute(
+                "INSERT OR IGNORE INTO relays(message_id,envelope,received_at) VALUES (?,?,?)",
+                (message_id, envelope, now))
+            return cur.rowcount == 1
+
+    def inbox(self):
+        with closing(sqlite3.connect(self.path, timeout=10)) as db:
+            return [json.loads(row[0]) for row in db.execute(
+                "SELECT row FROM results WHERE state='PENDING' ORDER BY sequence")]
+
+    def played(self, delivery_id):
+        with closing(sqlite3.connect(self.path, timeout=10)) as db, db:
+            cur = db.execute(
+                "UPDATE results SET state='PLAYED' WHERE delivery_id=? AND state='PENDING'",
+                (delivery_id,))
+            return cur.rowcount == 1
+
+
 class Gateway:
-    def __init__(self, store, agents, device_key, signing_key, clock=time.time):
+    def __init__(self, store, agents, device_key, signing_key, clock=time.time, relay_store=None):
         self.store = store
+        self.relay = RelayStore(relay_store if relay_store is not None
+                                else Path(store).with_name("relay.sqlite3"))
         self.agents = agents
         self.device_token = device_key.hex()
         self.signing_key = Ed25519PrivateKey.from_private_bytes(signing_key)
@@ -143,7 +185,7 @@ class Gateway:
             self.audit(db, now, "gateway", "EXPIRED", cid)
 
     def dispatch(self, method, path, headers, body):
-        device = path in DEVICE_PATHS
+        device = path in DEVICE_PATHS or path in RELAY_PATHS
         actor = "device-channel" if device else "agent-channel"
         with closing(sqlite3.connect(self.store)) as db, db:
             db.execute("BEGIN IMMEDIATE")
@@ -237,7 +279,33 @@ class Gateway:
                 if row:
                     return 200, {"command_id": cid, "status": row[0],
                                  "result": json.loads(row[1]) if row[1] else None}
+        if (method, path) == ("POST", "/relay"):
+            return self.relay_post(db, now, body)
+        if (method, path) == ("GET", "/relay-inbox") and not body:
+            return 200, self.relay.inbox()
+        if (method, path) == ("POST", "/relay-played"):
+            return self.relay_played(db, now, body)
         return 404, {"status": "REJECTED"}
+
+    def relay_post(self, db, now, body):
+        obj = object_body(body)
+        mid = obj.get("message_id")
+        if (obj.get("protocol") != "JARVIS-VOICE-v1" or obj.get("type") != "VOICE_RELAY"
+                or obj.get("device_id") != DEVICE or not command_id(mid)
+                or not isinstance(obj.get("signature"), str)):
+            raise ValueError("invalid relay envelope")
+        inserted = self.relay.put(mid, body, time.time())
+        self.audit(db, now, DEVICE, "RELAY_RECEIVED" if inserted else "RELAY_DUPLICATE", mid)
+        return (201 if inserted else 200), {"status": "stored", "duplicate": not inserted}
+
+    def relay_played(self, db, now, body):
+        obj = object_body(body)
+        delivery = obj.get("delivery_id")
+        if not isinstance(delivery, str) or not delivery:
+            raise ValueError("invalid delivery id")
+        found = self.relay.played(delivery)
+        self.audit(db, now, DEVICE, "RELAY_PLAYED", delivery)
+        return 200, {"status": "played", "found": found}
 
     def device_update(self, db, now, identity, cid, result):
         row = db.execute("SELECT state,result FROM commands WHERE id=?", (cid,)).fetchone()
@@ -279,9 +347,10 @@ class Handler(BaseHTTPRequestHandler):
             headers[name] = value
         else:
             length = headers.get("content-length", "0")
+            limit = RELAY_LIMIT if self.path in RELAY_PATHS else LIMIT
             if (not self.headers.get("Transfer-Encoding")
                     and self.requestline.split()[1] == self.path
-                    and re.fullmatch(r"[0-9]{1,4}", length) and int(length) <= LIMIT):
+                    and re.fullmatch(r"[0-9]{1,5}", length) and int(length) <= limit):
                 try:
                     body = self.rfile.read(int(length))
                     if len(body) == int(length):
@@ -315,6 +384,7 @@ def main():
     parser.add_argument("--port", type=int, default=8767)
     parser.add_argument("--keys", required=True, type=Path)
     parser.add_argument("--store", type=Path, default=Path("jdb1.sqlite3"))
+    parser.add_argument("--relay-store", type=Path, default=None)
     args = parser.parse_args()
     keys = json.loads(args.keys.read_text(encoding="utf-8"))
     if not isinstance(keys, dict) or set(keys) != set(CAPABILITIES) | {"device", "gateway"}:
@@ -323,7 +393,8 @@ def main():
            for value in keys.values()) or len(set(keys.values())) != len(keys):
         parser.error("keys must be distinct 32-byte lowercase hex strings")
     gateway = Gateway(args.store, {kid: bytes.fromhex(keys[kid]) for kid in CAPABILITIES},
-                      bytes.fromhex(keys["device"]), bytes.fromhex(keys["gateway"]))
+                      bytes.fromhex(keys["device"]), bytes.fromhex(keys["gateway"]),
+                      relay_store=args.relay_store)
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.minimum_version = ssl.TLSVersion.TLSv1_2
     tls.load_cert_chain(args.tls_cert, args.tls_key)
