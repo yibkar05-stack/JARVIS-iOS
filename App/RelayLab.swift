@@ -30,6 +30,36 @@ final class RelayLab: ObservableObject {
     static func isTrigger(_ text: String) -> Bool {
         text.range(of: #"^\s*jarvis[\s,;:.!?¡¿-]+dile\b"#,
                    options: [.regularExpression, .caseInsensitive]) != nil
+            || tolerantParse(text) != nil
+    }
+
+    /// Análisis tolerante de la orden dictada: el reconocimiento de voz en
+    /// español no siempre escribe «Jarvis» igual ni conserva puntuación o
+    /// acentos. Se normaliza a palabras, se aceptan las grafías probables de
+    /// la palabra de activación y también la orden sin ella (tras «Escuchar
+    /// "JARVIS"» el dictado armado empieza directamente en «dile a…»).
+    private static func tolerantParse(_ text: String) -> (recipient: String, body: String)? {
+        let folded = text.lowercased()
+            .folding(options: .diacriticInsensitive, locale: Locale(identifier: "es_MX"))
+        var words = folded.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+        let wake: Set<String> = ["jarvis", "yarvis", "harvis", "jarbis", "jarviz",
+                                 "llarvis", "yarbis", "jarvi", "charvis", "yarvi"]
+        if let first = words.first, wake.contains(first) { words.removeFirst() }
+        guard words.count >= 2, words[0] == "dile" else { return nil }
+        var idx = 1
+        var recipient = "MAUS"
+        let aliases = ["maus": "MAUS", "mouse": "MAUS", "mause": "MAUS",
+                       "alpha": "ALPHA", "alfa": "ALPHA", "beta": "BETA",
+                       "codex": "CODEX"]
+        if words.count > idx + 1, words[idx] == "a" {
+            guard let known = aliases[words[idx + 1]] else { return nil }
+            recipient = known
+            idx += 2
+        }
+        guard words.count > idx, words[idx] == "que" else { return nil }
+        let bodyWords = words[(idx + 1)...]
+        guard !bodyWords.isEmpty else { return nil }
+        return (recipient, bodyWords.joined(separator: " "))
     }
 
     private func directory() throws -> URL {
@@ -90,26 +120,36 @@ final class RelayLab: ObservableObject {
         guard transcript.unicodeScalars.count <= 1000,
               !transcript.unicodeScalars.contains(where: {
                   $0.value < 32 || [133, 8232, 8233].contains($0.value)
-              }),
-              let match = expression.firstMatch(in: transcript, range: NSRange(transcript.startIndex..., in: transcript)),
-              let bodyRange = Range(match.range(at: 2), in: transcript),
-              !transcript[bodyRange].trimmingCharacters(in: .whitespaces).isEmpty else {
+              }) else {
             status = "Di «Jarvis, dile a [destinatario] que…»"
             return
         }
         let recipient: String
-        if let nameRange = Range(match.range(at: 1), in: transcript) {
-            guard let known = aliases[transcript[nameRange].lowercased()] else {
-                status = "¿A quién quieres enviar el mensaje? Repite la orden con el nombre."
-                return
+        let body: String
+        if let match = expression.firstMatch(in: transcript, range: NSRange(transcript.startIndex..., in: transcript)),
+           let bodyRange = Range(match.range(at: 2), in: transcript),
+           !transcript[bodyRange].trimmingCharacters(in: .whitespaces).isEmpty {
+            if let nameRange = Range(match.range(at: 1), in: transcript) {
+                guard let known = aliases[transcript[nameRange].lowercased()] else {
+                    status = "¿A quién quieres enviar el mensaje? Repite la orden con el nombre."
+                    return
+                }
+                recipient = known
+            } else {
+                recipient = "MAUS"
             }
-            recipient = known
+            body = String(transcript[bodyRange])
+        } else if let parsed = Self.tolerantParse(transcript) {
+            recipient = parsed.recipient
+            body = parsed.body
         } else {
-            recipient = "MAUS"
+            status = "Di «Jarvis, dile a [destinatario] que…»"
+            return
         }
-        let body = String(transcript[bodyRange])
-        if body.lowercased().range(of: #"^(?:cuál es|informa) el (?:estado|avance)(?: actual)?[?.]?$"#,
-                                  options: .regularExpression) != nil {
+        let foldedBody = body.lowercased()
+            .folding(options: .diacriticInsensitive, locale: Locale(identifier: "es_MX"))
+        if foldedBody.range(of: #"^(?:cual es|informa) el (?:estado|avance)(?: actual)?[?.]?$"#,
+                            options: .regularExpression) != nil {
             cancel()
             stage(transcript, recipient, body, confirmed: false)
         } else {
