@@ -15,6 +15,10 @@ final class RelayLab: ObservableObject {
     @Published private(set) var status = ""
     @Published private(set) var pendingUntil: Date?
     @Published private(set) var history: [RelayResult] = []
+    /// Llave pública del dispositivo (hex) y su huella SHA-256: se muestran en la
+    /// app para registrar la llave en el gateway y verificar renovaciones (G2-18).
+    @Published private(set) var publicKeyHex = ""
+    @Published private(set) var publicKeyFingerprint = ""
     private var pending: (transcript: String, recipient: String, body: String)?
     private var confirming = false
     private let keyService = "com.jarvis.voice-relay.lab-ed25519"
@@ -49,8 +53,11 @@ final class RelayLab: ObservableObject {
     func prepare() {
         do {
             let url = try directory()
-            try key().publicKey.rawRepresentation.write(to: url.appendingPathComponent("public.key"),
-                                                       options: .atomic)
+            let pub = try key().publicKey.rawRepresentation
+            publicKeyHex = pub.map { String(format: "%02x", $0) }.joined()
+            publicKeyFingerprint = SHA256.hash(data: pub).map { String(format: "%02x", $0) }.joined()
+            try pub.write(to: url.appendingPathComponent("public.key"),
+                          options: .atomic)
             let historyURL = url.appendingPathComponent("played.json")
             if FileManager.default.fileExists(atPath: historyURL.path) {
                 history = try JSONDecoder().decode([RelayResult].self, from: Data(contentsOf: historyURL))

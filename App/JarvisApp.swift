@@ -61,6 +61,18 @@ struct JarvisApp: App {
                     }
                     Section(header: Text("Relevo a la cuadrilla")) {
                         if !relay.status.isEmpty { Text(relay.status) }
+                        if !relay.publicKeyHex.isEmpty {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Llave pública del dispositivo")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                Text(relay.publicKeyFingerprint)
+                                    .font(.system(.caption2, design: .monospaced))
+                                    .textSelection(.enabled)
+                                Text(relay.publicKeyHex)
+                                    .font(.system(.caption2, design: .monospaced))
+                                    .textSelection(.enabled)
+                            }
+                        }
                         if let deadline = relay.pendingUntil {
                             if Date() < deadline {
                                 Button("Confirmar envío") { Task { await relay.confirm() } }
